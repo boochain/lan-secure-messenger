@@ -500,7 +500,7 @@ fun Settings(st: AppState, dlg: (String) -> Unit, openPage: (String) -> Unit = {
                 }
             }
         }
-        item { SectionLabel(if (mode == "account") "账号" else "登录") }
+        item { SectionLabel(if (mode == "account") "账号" else "设备模式") }
         item {
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (mode == "account") {

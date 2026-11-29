@@ -120,12 +120,23 @@ def _ocr_boxes(img, cfg):
             if w < 4 or h < 6 or h > 120: continue
             if len(t) == 1 and w < 10 and h < 13: continue  # lone sliver (status dot, or an 8x11 group-icon fragment OCR'd as "S")
             if len(t) == 1 and w > 2.5 * h: continue  # one "glyph" 4x wider than tall is a curved edge (avatar circle top read as "4"), not a character
+            # left/right cap of a capsule (segment is 48dp with a 22dp radius) read as "C".
+            # Real single letters in these shots are squarer (avatar "B", menu "G" ~1.6); a cap is ~2.
+            if len(t) == 1 and t.isascii() and h >= 48 and h > 1.7 * w: continue
             boxes.append((x, y, w, h, t, float(d["conf"][i])))
     # de-duplicate (normal + inverted runs)
     out = []
     for b in sorted(boxes, key=lambda b: -b[5]):
         if all(not (abs(b[0] - o[0]) < 4 and abs(b[1] - o[1]) < 4) for o in out): out.append(b)
     return out
+
+def outline_misread(r, tok):
+    """A capsule's 1px outline read as one letter (the unselected segment's left cap as "C").
+    The ink is the divider token, not a text colour, and the box is as tall as the control.
+    Body text is fg/fg2; the 16px self-test glyphs sit under the height cut. Gates (b)/(c) still see the stroke."""
+    if len(r["text"]) != 1 or not r["text"].isascii() or r["box"][3] < 48 or "divider" not in tok: return False
+    d = de2000(rgb_to_lab(hx(r["fg"])), rgb_to_lab(np.asarray(tok["divider"], float)))
+    return float(np.max(d)) < 6
 
 def text_check(arr, box, mask=None):
     x, y, w, h, t, conf = box; H, W = arr.shape[:2]
@@ -261,7 +272,7 @@ def audit(path, pal, theme="auto", out=None, ignore=(), strict_cvd=False, ocr=Tr
     for b in boxes:
         if not mask[min(H - 1, b[1] + b[3] // 2), min(W - 1, b[0] + b[2] // 2)]: continue
         r = text_check(arr, b, mask)
-        if not r: continue
+        if not r or outline_misread(r, tok): continue
         res["text"].append(r)
         if r["fail"]: res["text_fail"].append(r)
         else: passing.append(r["box"])
