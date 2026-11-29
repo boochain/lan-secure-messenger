@@ -493,7 +493,7 @@ fun Settings(st: AppState, dlg: (String) -> Unit, openPage: (String) -> Unit = {
                     Column(Modifier.weight(1f)) {
                         Text(if (mode == "account" && user.isNotEmpty()) user else st.me.name, style = MaterialTheme.typography.titleLarge, color = p.fg, maxLines = 2)
                         Text(
-                            if (mode == "account") "账号 · 昵称 ${st.me.name}" else "未登录 · 点这里用用户名和密码登录",
+                            if (mode == "account") "账号 · 昵称 ${st.me.name}" else "设备模式 · 未登录，点这里用用户名和密码登录",
                             style = MaterialTheme.typography.bodySmall, color = p.fg2, maxLines = 2
                         )
                     }
