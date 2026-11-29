@@ -70,6 +70,8 @@ pub mod t {
     pub const ACCOUNT_DEVICES: u8 = 0x6D;
     /// UTF-8 device list. One line per device: `hex first_unix last_unix`.
     pub const ACCOUNT_DEVICE_LIST: u8 = 0x6E;
+    /// Change the password hash. Body: u16 user_len | user | u16 old_len | old | u16 new_len | new.
+    pub const ACCOUNT_SET_PASS: u8 = 0x6F;
     // both directions
     pub const PING: u8 = 0x20;
     pub const PONG: u8 = 0x21;

@@ -198,7 +198,16 @@ See `docs/account-mode.md` for the client crypto and UX. Wire additions, all opt
   (clients store a wrapped recovery key). Tokens expire and are deleted after a successful get.
 * Linked devices: `ACCOUNT_DEVICES` 0x6D (`u16 user_len · user · u8 op`; op 0 lists,
   op 2 unlinks every device except the caller). Reply is `ACCOUNT_DEVICE_LIST` 0x6E,
-  UTF-8 lines `hex first_unix last_unix`. The caller must already be a recorded device.
+  one UTF-8 line per device (`hex first_unix last_unix`). The caller must already be a recorded device.
   Device id is SHA-256 of the connection's X25519 public key. Unlink does not delete
   `identity.bak`. `ACCOUNT_GET_BACKUP` may end with an extra byte `1` to fetch
   `identity.bak.prev` instead of the live blob; a missing byte still means the live copy.
+* Change password: `ACCOUNT_SET_PASS` 0x6F (`u16 user_len · user · u16 old_len · old ·
+  u16 new_len · new`). The server checks the old password, then replaces the hash.
+  The new salt and hash are written as `cred` (48 bytes, renamed into place) and
+  mirrored to `salt` and `pass.hash`. A retry whose new password is already current
+  succeeds without rewriting, so a lost OK does not lock the account. Key-only
+  accounts (no `pass.hash`) get `no pass`. Success is `ACCOUNT_OK` with body `pass`.
+  Failure is `ACCOUNT_FAIL` with body `pass:` plus the reason (`bad pass`, `no pass`, …),
+  so a backup reply already in flight is not taken as the password result. The client then
+  re-encrypts the backup with the new password and uploads it. Old relays ignore 0x6F.

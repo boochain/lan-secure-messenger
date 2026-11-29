@@ -1,6 +1,7 @@
 package io.github.frec86.lanmessenger
 
 import android.widget.Toast
+import kotlin.concurrent.thread
 import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
@@ -34,6 +35,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -98,7 +101,7 @@ fun Home(st: AppState, openPage: (String) -> Unit = {}, open: (String) -> Unit) 
     val convs = st.convs()
     val totalUnread = convs.sumOf { it.unread }
     Box(Modifier.fillMaxSize().background(p.window)) {
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(bottom = 84.dp)) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(bottom = 96.dp)) {
         Row(Modifier.fillMaxWidth().height(64.dp).padding(start = if (searching) 4.dp else 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (searching) {
                 IconButton({ searching = false; q = "" }) { Ic(R.drawable.ms_back, "关闭搜索", p.fg) }
@@ -404,6 +407,10 @@ fun Settings(st: AppState, dlg: (String) -> Unit, openPage: (String) -> Unit = {
     var storageAsk by remember { mutableStateOf(false) }
     var prevAsk by remember { mutableStateOf(false) }
     var qrShow by remember { mutableStateOf<Pair<String, String>?>(null) }
+    fun showPair() {
+        val u = Native.accountPairUri().let { if (it.startsWith("lsm://")) it else if (lsmUiTest()) lsmTestPairUri() else it }
+        if (u.startsWith("lsm://")) qrShow = "配对新设备" to u else Repo.toast.value = u.ifEmpty { "无法生成配对码" }
+    }
     fun refreshStorage() {
         val raw = Native.storageInfo()
         var hist = 0L; var dl = 0L; var part = 0L; var orph = 0L; var tot = 0L
@@ -423,76 +430,91 @@ fun Settings(st: AppState, dlg: (String) -> Unit, openPage: (String) -> Unit = {
     }
     LaunchedEffect(Unit) { refreshStorage() }
     val mode = Native.accountMode()
-    val actions = listOf(
+    val user = Native.accountUser()
+    var accountOpen by remember { mutableStateOf(false) }
+    var passDlg by remember { mutableStateOf(false) }
+    val rows = listOf(
         Triple(R.drawable.ms_edit, "个人资料") { openPage("profile") },
         Triple(R.drawable.ms_edit, "昵称") { dlg("name") },
-        Triple(R.drawable.ms_lock, "PIN") { dlg("pin") },
-        Triple(R.drawable.ms_add_contact, "按 IP") { dlg("add") },
+        Triple(R.drawable.ms_lock, "生成 PIN（让对方输入）") { dlg("pin") },
+        Triple(R.drawable.ms_add_contact, "按 IP 添加") { dlg("add") },
         Triple(R.drawable.ms_groups, "建群") { dlg("group") },
         Triple(R.drawable.ms_add_contact, "扫码") { dlg("scan") },
-        Triple(R.drawable.ms_via_server, "中转") { dlg("relay") },
-        Triple(R.drawable.ms_via_server, "服务器码") {
+        Triple(R.drawable.ms_via_server, "中转服务器（可选）") { dlg("relay") },
+        Triple(R.drawable.ms_via_server, "服务器二维码") {
             val u = Native.relayUri().ifEmpty { if (lsmUiTest()) lsmTestRelayUri() else "" }
             if (u.startsWith("lsm://")) qrShow = "服务器二维码" to u else Repo.toast.value = "请先填写中转服务器"
         },
-        Triple(R.drawable.ms_lock, "配对") {
-            val u = Native.accountPairUri().let { if (it.startsWith("lsm://")) it else if (lsmUiTest()) lsmTestPairUri() else it }
-            if (u.startsWith("lsm://")) qrShow = "配对新设备" to u else Repo.toast.value = u.ifEmpty { "无法生成配对码" }
-        },
+        Triple(R.drawable.ms_lock, "配对新设备") { showPair() },
         Triple(R.drawable.ms_lock, "恢复密钥") { onRecovery() },
-        Triple(R.drawable.ms_lock, "已登录设备") { Repo.toast.value = Native.accountDevices(false).ifEmpty { "已向服务器查询" } },
-        Triple(R.drawable.ms_delete, "登出其他") { Repo.toast.value = Native.accountDevices(true) },
-        Triple(R.drawable.ms_lock, "上一份备份") { prevAsk = true },
         Triple(R.drawable.ms_delete, "存储") { storageAsk = true },
-        Triple(R.drawable.ms_diagnostics, "诊断") { openPage("diag") },
+        Triple(R.drawable.ms_diagnostics, "诊断信息") { openPage("diag") },
         Triple(R.drawable.ms_info, "更新") { dlg("update") },
         Triple(R.drawable.ms_info, "关于") { dlg("about") },
     )
-    // Visible captions stay short. These names match the other editions and the UI tests.
-    val a11y = mapOf(
-        "PIN" to "生成 PIN（让对方输入）",
-        "中转" to "中转服务器（可选）",
-        "诊断" to "诊断信息",
-        "服务器码" to "服务器二维码",
-        "配对" to "配对新设备",
-    )
-    LazyColumn(Modifier.fillMaxSize().testTag("LSMF_nav_settings"), contentPadding = PaddingValues(bottom = 24.dp)) {
+    if (accountOpen && mode == "account") {
+        BackHandler { accountOpen = false }
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton({ accountOpen = false }) { Ic(R.drawable.ms_back, "返回", p.fg) }
+                Text("账号", style = MaterialTheme.typography.titleLarge, color = p.fg)
+            }
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SurfaceCard {
+                    Text("用户名", style = MaterialTheme.typography.bodySmall, color = p.fg2)
+                    Text(user.ifBlank { "未设置" }, style = MaterialTheme.typography.headlineSmall, color = p.fg)
+                    Spacer(Modifier.height(8.dp))
+                    Text("昵称  ${st.me.name}", style = MaterialTheme.typography.bodyMedium, color = p.fg)
+                    Text("指纹  ${st.me.fp}", style = MaterialTheme.typography.bodySmall, color = p.fg2)
+                    Text("服务器  " + (if (st.relay.host.isNotEmpty()) "${st.relay.host}:${st.relay.port}" else "未连接"), style = MaterialTheme.typography.bodySmall, color = p.fg2)
+                }
+                if (user.isNotEmpty()) SettingRow(R.drawable.ms_lock, "修改密码", "需要当前密码。服务器只保存哈希，备份用新密码重新加密。") { passDlg = true }
+                SettingRow(R.drawable.ms_lock, "已登录设备", "这台中转上登过这个账号的设备") { Repo.toast.value = Native.accountDevices(false).ifEmpty { "已向服务器查询" } }
+                SettingRow(R.drawable.ms_delete, "登出其他设备", "本机保留，不删除服务器上的备份") { Repo.toast.value = Native.accountDevices(true) }
+                SettingRow(R.drawable.ms_lock, "恢复密钥", "v0.7.4 及更早的账号用来解开备份") { onRecovery() }
+                SettingRow(R.drawable.ms_lock, "配对新设备", "给另一台设备扫的二维码") { showPair() }
+                SettingRow(R.drawable.ms_lock, "上一份备份", "用服务器上的上一份覆盖本机") { prevAsk = true }
+                SettingRow(R.drawable.ms_delete, "退出账号", "回到设备模式。服务器上的账号还在，可以再登录。") {
+                    val r = Native.setAccountMode("device")
+                    Repo.refresh()
+                    accountOpen = false
+                    Repo.toast.value = if (r.isNotEmpty() && !r.startsWith("RK")) r else "已退出账号"
+                }
+            }
+        }
+    } else LazyColumn(Modifier.fillMaxSize().testTag("LSMF_nav_settings"), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
-            SurfaceCard(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("LSMF_nav_profile")) {
+            SurfaceCard(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("LSMF_nav_profile").clickable {
+                if (mode == "account") accountOpen = true else onAccount()
+            }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Avatar(st.me.name, st.me.fp, 64.dp)
                     Spacer(Modifier.width(16.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(st.me.name, style = MaterialTheme.typography.titleLarge, color = p.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(st.me.fp, style = MaterialTheme.typography.bodySmall, color = p.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (mode == "account" && user.isNotEmpty()) user else st.me.name, style = MaterialTheme.typography.titleLarge, color = p.fg, maxLines = 2)
+                        Text(
+                            if (mode == "account") "账号 · 昵称 ${st.me.name}" else "未登录 · 点这里用用户名和密码登录",
+                            style = MaterialTheme.typography.bodySmall, color = p.fg2, maxLines = 2
+                        )
                     }
                 }
             }
         }
-        item { SectionLabel("身份") }
+        item { SectionLabel(if (mode == "account") "账号" else "登录") }
         item {
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ChoiceCard(mode != "account", R.drawable.ms_network, "设备模式", "仅本机，局域网直连") {
-                    if (mode == "account") {
-                        val r = Native.setAccountMode("device")
-                        Repo.refresh()
-                        if (r.isNotEmpty() && !r.startsWith("RK")) Repo.toast.value = r else Repo.toast.value = "已切换到设备模式"
-                    }
-                }
-                ChoiceCard(mode == "account", R.drawable.ms_lock, "账号模式", "中转服务器上的账号，用账号密码登录") {
-                    if (mode != "account") onAccount()
+                if (mode == "account") {
+                    SettingRow(R.drawable.ms_lock, "查看账号", if (user.isNotEmpty()) user else "用户名、服务器、修改密码") { accountOpen = true }
+                    SettingRow(R.drawable.ms_lock, "修改密码", "当前密码和新密码") { passDlg = true }
+                } else {
+                    SettingRow(R.drawable.ms_lock, "登录或注册", "填写中转服务器、用户名和密码") { onAccount() }
                 }
             }
         }
-        item { SectionLabel("操作") }
+        item { SectionLabel("功能") }
         item {
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                actions.chunked(2).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        row.forEach { (icon, title, go) -> ActionCard(icon, title, Modifier.weight(1f), a11y[title], go) }
-                        if (row.size == 1) Spacer(Modifier.weight(1f))
-                    }
-                }
+                rows.forEach { (icon, title, go) -> SettingRow(icon, title, a11y = title, onClick = go) }
             }
         }
         item { SectionLabel("本机") }
@@ -506,6 +528,7 @@ fun Settings(st: AppState, dlg: (String) -> Unit, openPage: (String) -> Unit = {
         }
     }
     qrShow?.let { (title, uri) -> QrDialog(title, uri) { qrShow = null } }
+    if (passDlg) ChangePasswordDialog { passDlg = false }
     if (storageAsk) {
         AlertDialog(
             onDismissRequest = { storageAsk = false },
@@ -531,13 +554,48 @@ fun Settings(st: AppState, dlg: (String) -> Unit, openPage: (String) -> Unit = {
     }
 }
 
+@Composable
+fun ChangePasswordDialog(onDismiss: () -> Unit) {
+    val p = LocalPalette.current
+    var old by remember { mutableStateOf("") }
+    var neu by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
+    var show by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf("") }
+    val mask = if (show) VisualTransformation.None else PasswordVisualTransformation()
+    val ok = !busy && old.isNotEmpty() && neu.length >= 8 && neu == again && neu != old
+    LsmAlertDialog(onDismissRequest = { if (!busy) onDismiss() }, title = { Text("修改密码") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("填写当前密码和新密码。至少 8 位。服务器只保存密码哈希，聊天备份会用新密码重新加密。", style = MaterialTheme.typography.bodySmall, color = p.fg2)
+            OutlinedTextField(old, { old = it; err = "" }, label = { Text("当前密码") }, singleLine = true, visualTransformation = mask, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(neu, { neu = it; err = "" }, label = { Text("新密码") }, singleLine = true, visualTransformation = mask, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(again, { again = it; err = "" }, label = { Text("再输入一次新密码") }, singleLine = true, visualTransformation = mask, modifier = Modifier.fillMaxWidth())
+            TextButton({ show = !show }) { Text(if (show) "隐藏密码" else "显示密码") }
+            if (neu.isNotEmpty() && again.isNotEmpty() && neu != again) Text("两次新密码不一致", color = p.error, style = MaterialTheme.typography.bodySmall)
+            if (err.isNotEmpty()) Text(err, color = p.error, style = MaterialTheme.typography.bodySmall)
+        }
+    }, confirmButton = {
+        TextButton(enabled = ok, onClick = {
+            busy = true; err = ""
+            val o = old; val n = neu
+            thread {
+                val r = Native.accountChangePassword(o, n)
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    busy = false
+                    if (r.isEmpty()) { Repo.toast.value = "密码已修改"; onDismiss() } else err = r
+                }
+            }
+        }) { Text(if (busy) "正在修改…" else "修改") }
+    }, dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("取消") } })
+}
 
 @Composable
 fun FilesPane(st: AppState, sub: Int, onSub: (Int) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ChoiceCard(sub == 0, R.drawable.ms_transfers, "传输", null, Modifier.weight(1f).testTag("LSMF_nav_transfers")) { onSub(0) }
-            ChoiceCard(sub == 1, R.drawable.ms_open_folder, "文件站", null, Modifier.weight(1f).testTag("LSMF_nav_files")) { onSub(1) }
+            Segment(sub == 0, R.drawable.ms_transfers, "传输", Modifier.weight(1f).testTag("LSMF_nav_transfers")) { onSub(0) }
+            Segment(sub == 1, R.drawable.ms_open_folder, "文件站", Modifier.weight(1f).testTag("LSMF_nav_files")) { onSub(1) }
         }
         Box(Modifier.weight(1f)) { if (sub == 0) Transfers(st) else FilesSite(st) }
     }

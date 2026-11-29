@@ -160,6 +160,8 @@ int lsmh_first_run_done(void){ return C && lsm_first_run_done(C); }
 char *lsmh_account_mode(void){ return sdup(C?lsm_account_mode(C):"device"); }
 char *lsmh_complete_first_run(const char *name, const char *mode, const char *restore){ char err[256]=""; if(!C) return sdup("正在启动，请稍后再试"); lsm_complete_first_run(C,name,mode,restore&&restore[0]?restore:NULL,err); return sdup(err); }
 char *lsmh_account_sign_in(const char *host, int port, const char *net_pass, const char *user, const char *pass, int reg){ char err[256]=""; if(!C) return sdup("正在启动，请稍后再试"); if(lsm_account_sign_in(C,host,port,net_pass,user,pass,reg,err)) return sdup(err[0]?err:"登录失败"); return sdup(""); }
+char *lsmh_account_user(void){ char b[80]=""; if(C) lsm_account_user(C,b,sizeof b); return sdup(b); }
+char *lsmh_account_change_password(const char *old_pass, const char *new_pass){ char err[256]=""; if(!C) return sdup("正在启动，请稍后再试"); if(lsm_account_change_password(C,old_pass,new_pass,err)) return sdup(err[0]?err:"修改失败"); return sdup(""); }
 char *lsmh_account_setup(void){ char rk[80]="", err[256]=""; if(C) lsm_account_setup(C,rk,sizeof rk,err); return sdup(rk[0]?rk:err); }
 char *lsmh_set_account_mode(const char *mode){ char rk[80]="", err[256]=""; if(C) lsm_set_account_mode(C,mode,rk,sizeof rk,err); return sdup(rk[0]?rk:err); }
 char *lsmh_reveal_recovery_key(void){ char rk[80]=""; if(C) lsm_reveal_recovery_key(C,rk,sizeof rk); return sdup(rk); }

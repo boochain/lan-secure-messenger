@@ -17,7 +17,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -67,8 +66,8 @@ fun ChoiceCard(selected: Boolean, icon: Int, title: String, sub: String?, modifi
         IconWell(icon, if (selected) p.theirs else p.secCont, if (selected) p.onPCont else p.onSecCont)
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!sub.isNullOrBlank()) Text(sub, style = MaterialTheme.typography.bodySmall, color = subFg, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(title, style = MaterialTheme.typography.titleMedium, color = fg, maxLines = 2)
+            if (!sub.isNullOrBlank()) Text(sub, style = MaterialTheme.typography.bodySmall, color = subFg, maxLines = 3)
         }
         if (selected) {
             Spacer(Modifier.width(12.dp))
@@ -90,7 +89,46 @@ fun ActionCard(icon: Int, title: String, modifier: Modifier = Modifier, a11y: St
     ) {
         IconWell(icon, p.secCont, p.onSecCont)
         Spacer(Modifier.height(8.dp))
-        Text(title, style = MaterialTheme.typography.labelLarge, color = p.fg, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(title, style = MaterialTheme.typography.labelLarge, color = p.fg, textAlign = TextAlign.Center, maxLines = 2)
+    }
+}
+
+/** Two-up switch. The label stays whole; selection is the fill, not a check that pushes the word off. */
+@Composable
+fun Segment(selected: Boolean, icon: Int, title: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    val fg = if (selected) p.onPCont else p.fg
+    Row(
+        modifier.heightIn(min = 48.dp).clip(CardShape)
+            .background(if (selected) p.pCont else p.chip)
+            .border(if (selected) 2.dp else 1.dp, if (selected) p.accent else p.divider, CardShape)
+            .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp)
+            .semantics { contentDescription = if (selected) "$title，已选择" else title },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        Ic(icon, null, fg, 22.dp)
+        Spacer(Modifier.width(8.dp))
+        Text(title, style = MaterialTheme.typography.titleMedium, color = fg, maxLines = 1, softWrap = false)
+    }
+}
+
+/** One settings row: icon, full title, optional second line. */
+@Composable
+fun SettingRow(icon: Int, title: String, sub: String? = null, modifier: Modifier = Modifier, a11y: String? = null, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 56.dp).clip(CardShape).background(p.chip).border(1.dp, p.divider, CardShape)
+            .clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp)
+            .semantics { contentDescription = a11y ?: title },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconWell(icon, p.secCont, p.onSecCont)
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = p.fg, maxLines = 2)
+            if (!sub.isNullOrBlank()) Text(sub, style = MaterialTheme.typography.bodySmall, color = p.fg2, maxLines = 2)
+        }
     }
 }
 
@@ -104,8 +142,8 @@ fun InfoCard(icon: Int, title: String, body: String, modifier: Modifier = Modifi
         IconWell(icon, p.secCont, p.onSecCont)
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = p.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (body.isNotEmpty()) Text(body, style = MaterialTheme.typography.bodySmall, color = p.fg2, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(title, style = MaterialTheme.typography.titleMedium, color = p.fg, maxLines = 2)
+            if (body.isNotEmpty()) Text(body, style = MaterialTheme.typography.bodySmall, color = p.fg2, maxLines = 4)
         }
     }
 }

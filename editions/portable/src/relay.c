@@ -11,7 +11,7 @@ enum { RT_HELLO=0x00, RT_AUTH=0x01, RT_AUTH_OK=0x02, RT_AUTH_FAIL=0x03, RT_SEND=
        RT_PING=0x20, RT_PONG=0x21, RT_LIST=0x30, RT_PEER_LIST=0x40, RT_PEER_JOIN=0x41, RT_PEER_LEAVE=0x42, RT_ERROR=0x50,
        RT_ACCOUNT_REGISTER=0x60, RT_ACCOUNT_LOGIN=0x61, RT_ACCOUNT_OK=0x62, RT_ACCOUNT_FAIL=0x63, RT_ACCOUNT_PUT_BACKUP=0x64, RT_ACCOUNT_GET_BACKUP=0x65, RT_ACCOUNT_BACKUP=0x66,
        RT_PAIR_PUT=0x68, RT_PAIR_GET=0x69, RT_PAIR_DATA=0x6A, RT_PAIR_MISS=0x6B, RT_PAIR_OK=0x6C,
-       RT_ACCOUNT_DEVICES=0x6D, RT_ACCOUNT_DEVICE_LIST=0x6E, RT_BYE=0x7f };
+       RT_ACCOUNT_DEVICES=0x6D, RT_ACCOUNT_DEVICE_LIST=0x6E, RT_ACCOUNT_SET_PASS=0x6F, RT_BYE=0x7f };
 enum { RS_OFF=0, RS_IDLE, RS_CONNECTING, RS_HELLO, RS_AUTH, RS_UP };
 enum { RK_DATA=0, RK_OPEN=1, RK_CLOSE=2 };
 #define RL_OUT_HIGH (2*1024*1024)
@@ -65,7 +65,7 @@ static void rl_disconnect(lsm_core *c, const char *why, int64_t retry_ms){
 
 static void rl_fail(lsm_core *c, const char *status, const char *why){
     struct relay_cl *r=c->rl; int64_t d; r->fails++; d=backoff(r->fails); if(d<1000) d=1000; if(!strcmp(status,"auth_failed")) d=60000;
-    if(c->account_auth==1) c->account_sent=0; /* connection died before the server answered; send again */
+    if(c->account_auth==1 || c->account_auth==4) c->account_sent=0; /* connection died before the server answered; send again */
     logf_(c,"relay: %s (%s)",status,why); rl_disconnect(c,why,d); rl_set_status(c,r->enabled?status:"off",why); }
 
 static void rl_connect(lsm_core *c){
@@ -190,19 +190,30 @@ static void rl_on_frame(lsm_core *c, uint8_t ty, const uint8_t *b, size_t n){
                 hb[0]=(uint8_t)(ln>>8); hb[1]=(uint8_t)ln; memcpy(hb+2,c->account_lookup,ln);
                 rl_frame(r,RT_ACCOUNT_GET_BACKUP,hb,2+ln,NULL,0);
             } else c->acct_backup_dirty=1;
+        } else if(c->account_auth==4 && c->account_sent && n==4 && !memcmp(b,"pass",4)){
+            scpy(c->account_pass,c->account_pass_new,sizeof c->account_pass);
+            crypto_wipe(c->account_pass_new,sizeof c->account_pass_new);
+            c->account_auth=2; c->account_sent=0; c->acct_backup_dirty=1; acct_save(c);
+            notice(c,"%s","密码已修改");
         }
         break;
     case RT_ACCOUNT_FAIL: {
         char m[300]; size_t k=n; if(k>=sizeof m) k=sizeof m-1; memcpy(m,b,k); m[k]=0;
-        if(c->account_auth==1){
+        {
+            int changing=c->account_auth==4 && c->account_sent && k>=5 && !memcmp(m,"pass:",5);
+            if(changing){ memmove(m,m+5,k-5); m[k-5]=0; }
+        if(c->account_auth==1 || changing){
             c->account_auth=3;
+            if(changing) crypto_wipe(c->account_pass_new,sizeof c->account_pass_new);
             if(!strcmp(m,"user exists")) scpy(c->account_auth_msg,"这个账号已经存在，请改用登录",sizeof c->account_auth_msg);
             else if(!strcmp(m,"no user")) scpy(c->account_auth_msg,"没有这个账号，请先注册",sizeof c->account_auth_msg);
-            else if(!strcmp(m,"bad pass")) scpy(c->account_auth_msg,"密码不正确",sizeof c->account_auth_msg);
+            else if(!strcmp(m,"bad pass")) scpy(c->account_auth_msg,changing?"当前密码不正确":"密码不正确",sizeof c->account_auth_msg);
             else if(!strcmp(m,"bad user")) scpy(c->account_auth_msg,"账号名无效",sizeof c->account_auth_msg);
+            else if(!strcmp(m,"no pass")) scpy(c->account_auth_msg,"这个账号没有登录密码，请用恢复密钥",sizeof c->account_auth_msg);
             else scpy(c->account_auth_msg,"账号操作失败",sizeof c->account_auth_msg);
             notice(c,"%s",c->account_auth_msg);
         } else if(m[0]) notice(c,"账号操作失败：%s",m);
+        }
         break; }
     case RT_ACCOUNT_DEVICE_LIST: {
         char shown[1600];
@@ -255,13 +266,23 @@ static void rl_tick(lsm_core *c){
         rl_frame(r, c->account_reg?RT_ACCOUNT_REGISTER:RT_ACCOUNT_LOGIN, hdr, 4+ln+pn, NULL, 0);
         c->account_sent=1;
     }
+    if(c->account_auth==4 && !c->account_sent && c->account_lookup[0] && c->account_pass[0] && c->account_pass_new[0]){
+        uint8_t hdr[240]; uint16_t ln=(uint16_t)strlen(c->account_lookup), on=(uint16_t)strlen(c->account_pass), nn=(uint16_t)strlen(c->account_pass_new);
+        size_t o;
+        if(ln>64) ln=64; if(on>72) on=72; if(nn>72) nn=72;
+        hdr[0]=(uint8_t)(ln>>8); hdr[1]=(uint8_t)ln; memcpy(hdr+2,c->account_lookup,ln); o=2+ln;
+        hdr[o]=(uint8_t)(on>>8); hdr[o+1]=(uint8_t)on; memcpy(hdr+o+2,c->account_pass,on); o+=2+on;
+        hdr[o]=(uint8_t)(nn>>8); hdr[o+1]=(uint8_t)nn; memcpy(hdr+o+2,c->account_pass_new,nn); o+=2+nn;
+        rl_frame(r, RT_ACCOUNT_SET_PASS, hdr, o, NULL, 0);
+        c->account_sent=1;
+    }
     if(now-r->last_ping>=(int64_t)r->hb*1000){ r->last_ping=now; rl_frame(r,RT_PING,"hb",2,NULL,0); }
     if(c->pair_offer && c->pair_blob && c->pair_blob_n){
         uint8_t hdr[36]; memcpy(hdr,c->pair_token,32); rl_be32(hdr+32,600);
         rl_frame(r,RT_PAIR_PUT,hdr,36,c->pair_blob,c->pair_blob_n); c->pair_offer=0;
     }
     if(c->pair_pending==1){ rl_frame(r,RT_PAIR_GET,c->pair_token,32,NULL,0); c->pair_pending=2; }
-    if(c->acct_backup_dirty && !strcmp(c->account_mode,"account") && c->account_lookup[0] && c->account_auth!=1){
+    if(c->acct_backup_dirty && !strcmp(c->account_mode,"account") && c->account_lookup[0] && c->account_auth!=1 && c->account_auth!=4){
         char tmp[600], err[256]=""; uint8_t hdr[80]; uint16_t ln; size_t bn=0; uint8_t *blob;
         const char *key=c->account_pass[0]?c->account_pass:c->recovery_key;
         path_join(tmp,sizeof tmp,c->data_dir,"account-backup.tmp");

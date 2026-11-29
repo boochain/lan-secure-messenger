@@ -3,7 +3,7 @@ use crate::proto::{self, t, Frame};
 use argon2::{Algorithm, Argon2, Params, Version};
 use rand::RngCore;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub struct AccountStore {
     root: PathBuf,
@@ -37,8 +37,7 @@ impl AccountStore {
             let mut salt = [0u8; 16];
             rand::thread_rng().fill_bytes(&mut salt);
             let hash = hash_pass(pass, &salt);
-            fs::write(dir.join("salt"), salt).map_err(|_| "io")?;
-            fs::write(dir.join("pass.hash"), hash).map_err(|_| "io")?;
+            store_password(&dir, &salt, &hash)?;
         }
         if device_fp.len() == 32 {
             self.record_device(&dir, device_fp);
@@ -51,15 +50,9 @@ impl AccountStore {
         if !dir.exists() {
             return Err("no user");
         }
-        if dir.join("pass.hash").exists() {
-            let salt = fs::read(dir.join("salt")).map_err(|_| "no user")?;
-            let want = fs::read(dir.join("pass.hash")).map_err(|_| "no user")?;
-            if salt.len() != 16 {
-                return Err("corrupt");
-            }
-            let mut s = [0u8; 16];
-            s.copy_from_slice(&salt);
-            let got = hash_pass(pass, &s);
+        if has_password(&dir) {
+            let (salt, want) = read_cred(&dir)?;
+            let got = hash_pass(pass, &salt);
             if !proto::ct_eq(&got, &want) {
                 return Err("bad pass");
             }
@@ -72,6 +65,35 @@ impl AccountStore {
             self.record_device(&dir, device_fp);
         }
         Ok(())
+    }
+
+    /// Replace the password hash after the current password matches. Key-only accounts have no hash.
+    /// If the new password is already the stored one, succeed without rewriting: the client retries
+    /// when it missed the previous OK, and a second SET_PASS must not lock the account out.
+    pub fn change_pass(&self, user: &str, old: &str, newp: &str) -> Result<(), &'static str> {
+        let dir = self.user_dir(user).ok_or("bad user")?;
+        if !dir.exists() {
+            return Err("no user");
+        }
+        if !has_password(&dir) {
+            return Err("no pass");
+        }
+        if newp.len() < 8 || newp.len() > 72 || newp.contains('\n') || newp == old {
+            return Err("bad pass");
+        }
+        let (salt, want) = read_cred(&dir)?;
+        let got_old = hash_pass(old, &salt);
+        if proto::ct_eq(&got_old, &want) {
+            let mut ns = [0u8; 16];
+            rand::thread_rng().fill_bytes(&mut ns);
+            let hash = hash_pass(newp, &ns);
+            return store_password(&dir, &ns, &hash);
+        }
+        let got_new = hash_pass(newp, &salt);
+        if proto::ct_eq(&got_new, &want) {
+            return Ok(());
+        }
+        Err("bad pass")
     }
 
     pub fn put_backup(&self, user: &str, blob: &[u8]) -> Result<(), &'static str> {
@@ -190,13 +212,9 @@ impl AccountStore {
     /// Clear stored device fingerprint for an account (re-login required on that device).
     pub fn revoke_devices(&self, user: &str, pass: &str) -> Result<(), &'static str> {
         let dir = self.user_dir(user).ok_or("bad user")?;
-        if dir.join("pass.hash").exists() {
-            let salt = fs::read(dir.join("salt")).map_err(|_| "no user")?;
-            let want = fs::read(dir.join("pass.hash")).map_err(|_| "no user")?;
-            if salt.len() != 16 { return Err("corrupt"); }
-            let mut s = [0u8; 16];
-            s.copy_from_slice(&salt);
-            let got = hash_pass(pass, &s);
+        if has_password(&dir) {
+            let (salt, want) = read_cred(&dir)?;
+            let got = hash_pass(pass, &salt);
             if !proto::ct_eq(&got, &want) { return Err("bad pass"); }
         } else if !dir.exists() {
             return Err("no user");
@@ -312,6 +330,46 @@ fn sanitize(user: &str) -> Option<String> {
     Some(u)
 }
 
+fn has_password(dir: &Path) -> bool {
+    dir.join("cred").is_file() || dir.join("pass.hash").is_file()
+}
+
+/// `cred` is salt‖hash, replaced with rename so a crash cannot pair a new salt with the old hash.
+/// `salt` and `pass.hash` stay in sync for older readers; `cred` wins when both exist.
+fn read_cred(dir: &Path) -> Result<([u8; 16], [u8; 32]), &'static str> {
+    if let Ok(raw) = fs::read(dir.join("cred")) {
+        if raw.len() == 48 {
+            let mut salt = [0u8; 16];
+            let mut hash = [0u8; 32];
+            salt.copy_from_slice(&raw[..16]);
+            hash.copy_from_slice(&raw[16..]);
+            return Ok((salt, hash));
+        }
+    }
+    let saltb = fs::read(dir.join("salt")).map_err(|_| "no user")?;
+    let hashb = fs::read(dir.join("pass.hash")).map_err(|_| "no user")?;
+    if saltb.len() != 16 || hashb.len() != 32 {
+        return Err("corrupt");
+    }
+    let mut salt = [0u8; 16];
+    let mut hash = [0u8; 32];
+    salt.copy_from_slice(&saltb);
+    hash.copy_from_slice(&hashb);
+    Ok((salt, hash))
+}
+
+fn store_password(dir: &Path, salt: &[u8; 16], hash: &[u8; 32]) -> Result<(), &'static str> {
+    let mut raw = [0u8; 48];
+    raw[..16].copy_from_slice(salt);
+    raw[16..].copy_from_slice(hash);
+    let tmp = dir.join("cred.tmp");
+    fs::write(&tmp, raw).map_err(|_| "io")?;
+    fs::rename(&tmp, dir.join("cred")).map_err(|_| "io")?;
+    let _ = fs::write(dir.join("salt"), salt);
+    let _ = fs::write(dir.join("pass.hash"), hash);
+    Ok(())
+}
+
 fn hash_pass(pass: &str, salt: &[u8; 16]) -> [u8; 32] {
     let params = Params::new(19456, 2, 1, Some(32)).expect("argon");
     let a = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
@@ -328,12 +386,21 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// Build ACCOUNT_OK / FAIL frames.
+/// Build ACCOUNT_OK / FAIL frames. Password change tags its reply `pass` so a
+/// backup OK/FAIL already in flight cannot be mistaken for the password result.
 pub fn account_ok() -> Frame {
     Frame::new(t::ACCOUNT_OK, Vec::new())
 }
+pub fn account_ok_pass() -> Frame {
+    Frame::new(t::ACCOUNT_OK, b"pass".to_vec())
+}
 pub fn account_fail(msg: &str) -> Frame {
     Frame::new(t::ACCOUNT_FAIL, msg.as_bytes().to_vec())
+}
+pub fn account_fail_pass(msg: &str) -> Frame {
+    let mut body = b"pass:".to_vec();
+    body.extend_from_slice(msg.as_bytes());
+    Frame::new(t::ACCOUNT_FAIL, body)
 }
 
 #[cfg(test)]
@@ -347,8 +414,15 @@ mod tests {
         let store = AccountStore::new(&dir);
         let me = [9u8; 32];
         store.register("alice", "secret12", &me).unwrap();
-        assert!(store.register("alice", "secret12", &me).is_err());
         store.login("alice", "secret12", &me).unwrap();
+        assert!(store.change_pass("alice", "nope-nope", "secret34").is_err());
+        store.change_pass("alice", "secret12", "secret34").unwrap();
+        store.change_pass("alice", "secret12", "secret34").unwrap();
+        assert!(store.login("alice", "secret12", &me).is_err());
+        store.login("alice", "secret34", &me).unwrap();
+        assert!(store.change_pass("alice", "nope-nope", "otherpass1").is_err());
+        assert!(store.register("alice", "secret12", &me).is_err());
+        store.login("alice", "secret34", &me).unwrap();
         assert!(store.login("alice", "wrong", &me).is_err());
         store.register("bob-key", "", &me).unwrap();
         store.login("bob-key", "", &me).unwrap();
@@ -359,7 +433,7 @@ mod tests {
         store.put_backup("alice", b"LSMBAK02demo").unwrap();
         assert_eq!(store.get_backup("alice").unwrap(), b"LSMBAK02demo");
         let other = [4u8; 32];
-        store.login("alice", "secret12", &other).unwrap();
+        store.login("alice", "secret34", &other).unwrap();
         let list = store.devices("alice", &me, 0).unwrap();
         assert!(list.contains(&hex(&me)));
         assert!(list.contains(&hex(&other)));
@@ -379,7 +453,7 @@ mod tests {
         let listed = store.list_blobs(&dest);
         assert!(listed.iter().any(|i| i == b"msgid2"));
         assert_eq!(store.gc_expired(), 0);
-        store.revoke_devices("alice", "secret12").unwrap();
+        store.revoke_devices("alice", "secret34").unwrap();
         assert!(!dir.join("users/alice/devices").join(hex(&me)).exists());
         assert!(!dir.join("users/alice/devices").join(hex(&other)).exists());
         store.del_blob(&dest, b"msgid1");

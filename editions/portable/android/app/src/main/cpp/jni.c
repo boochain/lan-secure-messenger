@@ -84,6 +84,10 @@ JNIEXPORT jstring JNICALL FN(completeFirstRun)(JNIEnv *e, jclass k, jstring name
 JNIEXPORT jstring JNICALL FN(accountSignIn)(JNIEnv *e, jclass k, jstring host, jint port, jstring netPass, jstring user, jstring pass, jboolean reg){
     char *h=U(e,host), *np=netPass?U(e,netPass):NULL, *u=U(e,user), *p=U(e,pass); jstring o; (void)k;
     o=JS(e,lsmh_account_sign_in(h,port,np,u,p,reg?1:0)); free(h); free(np); free(u); if(p){ memset(p,0,strlen(p)); free(p);} return o; }
+JNIEXPORT jstring JNICALL FN(accountUser)(JNIEnv *e, jclass k){ (void)k; return JS(e,lsmh_account_user()); }
+JNIEXPORT jstring JNICALL FN(accountChangePassword)(JNIEnv *e, jclass k, jstring oldp, jstring newp){
+    char *o=U(e,oldp), *n=U(e,newp); jstring r; (void)k; r=JS(e,lsmh_account_change_password(o,n));
+    if(o){ memset(o,0,strlen(o)); free(o);} if(n){ memset(n,0,strlen(n)); free(n);} return r; }
 JNIEXPORT jstring JNICALL FN(accountSetup)(JNIEnv *e, jclass k){ (void)k; return JS(e,lsmh_account_setup()); }
 JNIEXPORT jstring JNICALL FN(setAccountMode)(JNIEnv *e, jclass k, jstring mode){ char *m=U(e,mode); jstring r; (void)k; r=JS(e,lsmh_set_account_mode(m)); free(m); return r; }
 JNIEXPORT jstring JNICALL FN(revealRecoveryKey)(JNIEnv *e, jclass k){ (void)k; return JS(e,lsmh_reveal_recovery_key()); }

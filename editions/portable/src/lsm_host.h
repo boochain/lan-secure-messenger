@@ -68,6 +68,8 @@ int   lsmh_first_run_done(void);
 char *lsmh_account_mode(void);
 char *lsmh_complete_first_run(const char *name, const char *mode, const char *restore);
 char *lsmh_account_sign_in(const char *host, int port, const char *net_pass, const char *user, const char *pass, int reg);
+char *lsmh_account_user(void);
+char *lsmh_account_change_password(const char *old_pass, const char *new_pass);
 char *lsmh_account_setup(void);
 char *lsmh_set_account_mode(const char *mode);
 char *lsmh_reveal_recovery_key(void);

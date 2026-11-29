@@ -25,7 +25,7 @@ static void acct_save(lsm_core *c){
 static void acct_load(lsm_core *c){
     char *t=load_sealed(c,"account.dat"), *f[8]; int n=0; char *p;
     scpy(c->account_mode,"device",sizeof c->account_mode);
-    c->account_lookup[0]=c->recovery_key[0]=c->account_pass[0]=0; c->first_run_done=0;
+    c->account_lookup[0]=c->recovery_key[0]=c->account_pass[0]=c->account_pass_new[0]=0; c->first_run_done=0;
     c->account_auth=0; c->account_sent=0; c->account_auth_msg[0]=0;
     if(!t) return;
     p=t; f[n++]=p; while(*p && n<8){ if(*p=='\n'){ *p=0; f[n++]=p+1; } p++; }
@@ -178,6 +178,35 @@ int lsm_account_sign_in(lsm_core *c, const char *host, int port, const char *net
     }
     mu_lock(&c->mu); if(c->account_auth==1) c->account_auth=0; mu_unlock(&c->mu);
     if(err) scpy(err,"连不上中转服务器，或服务器没有在 20 秒内响应。请检查地址、端口和网络口令。",256);
+    return -1;
+}
+int lsm_account_user(lsm_core *c, char *out, size_t n){
+    if(!c || !out || !n) return -1;
+    mu_lock(&c->mu); scpy(out, c->account_lookup, n); mu_unlock(&c->mu); return 0;
+}
+int lsm_account_change_password(lsm_core *c, const char *oldp, const char *newp, char *err){
+    int i, st;
+    if(!c){ if(err) scpy(err,"正在启动，请稍后再试",256); return -1; }
+    if(!newp || strlen(newp)<8 || strlen(newp)>72 || strchr(newp,'\n')){ if(err) scpy(err,"新密码至少 8 位，不超过 72 位",256); return -1; }
+    if(oldp && !strcmp(oldp, newp)){ if(err) scpy(err,"新密码不能和当前密码相同",256); return -1; }
+    mu_lock(&c->mu);
+    if(strcmp(c->account_mode,"account") || !c->account_lookup[0]){ mu_unlock(&c->mu); if(err) scpy(err,"请先用用户名和密码登录",256); return -1; }
+    if(!c->account_pass[0]){ mu_unlock(&c->mu); if(err) scpy(err,"这个账号没有登录密码，请用恢复密钥",256); return -1; }
+    if(!oldp || strcmp(c->account_pass, oldp)){ mu_unlock(&c->mu); if(err) scpy(err,"当前密码不正确",256); return -1; }
+    if(!c->rl || c->rl->st!=RS_UP){ mu_unlock(&c->mu); if(err) scpy(err,"中转还没连上，连上后再改密码",256); return -1; }
+    scpy(c->account_pass_new, newp, sizeof c->account_pass_new);
+    c->account_auth=4; c->account_sent=0; c->account_auth_msg[0]=0;
+    mu_unlock(&c->mu);
+    for(i=0;i<200;i++){
+        acct_sleep();
+        mu_lock(&c->mu); st=c->account_auth; if(err && c->account_auth_msg[0]) scpy(err,c->account_auth_msg,256); mu_unlock(&c->mu);
+        if(st==2) return 0;
+        if(st==3) return -1;
+    }
+    mu_lock(&c->mu);
+    if(c->account_auth==4){ c->account_auth=0; crypto_wipe(c->account_pass_new,sizeof c->account_pass_new); }
+    mu_unlock(&c->mu);
+    if(err) scpy(err,"服务器没有响应。中转如果还是旧版，需要先更新中转才能改密码。",256);
     return -1;
 }
 int lsm_relay_uri(lsm_core *c, char *out, size_t n){

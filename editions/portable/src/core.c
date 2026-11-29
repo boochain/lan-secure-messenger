@@ -232,8 +232,9 @@ struct lsm_core {
     char account_lookup[68];
     char recovery_key[80];
     char account_pass[96];
+    char account_pass_new[96];
     int first_run_done;
-    int account_auth;      /* 0 idle, 1 waiting for register/login, 2 ok, 3 failed */
+    int account_auth;      /* 0 idle, 1 waiting for register/login, 2 ok, 3 failed, 4 changing password */
     int account_reg;       /* 1 register, 0 login, while account_auth==1 */
     int account_sent;
     char account_auth_msg[180];

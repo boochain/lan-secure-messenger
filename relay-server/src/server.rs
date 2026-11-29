@@ -486,6 +486,25 @@ async fn handle_conn(sock: TcpStream, peer: SocketAddr, hub: &Arc<Hub>, mut shut
                 let r = if f.ty == t::ACCOUNT_REGISTER { hub.accounts.register(&user, &pass, &me) } else { hub.accounts.login(&user, &pass, &me) };
                 let _ = ctx.try_send(match r { Ok(()) => account::account_ok().encode(), Err(e) => account::account_fail(e).encode() });
             }
+            t::ACCOUNT_SET_PASS => {
+                // body: u16 user_len | user | u16 old_len | old | u16 new_len | new
+                // Reply is tagged "pass" / "pass:<reason>" so it cannot be confused with backup OK/FAIL.
+                let body = &f.body;
+                if body.len() < 4 { let _ = ctx.try_send(account::account_fail_pass("malformed").encode()); continue; }
+                let ul = u16::from_be_bytes([body[0], body[1]]) as usize;
+                if body.len() < 2 + ul + 2 { let _ = ctx.try_send(account::account_fail_pass("malformed").encode()); continue; }
+                let user = String::from_utf8_lossy(&body[2..2+ul]).to_string();
+                let rest = &body[2+ul..];
+                let ol = u16::from_be_bytes([rest[0], rest[1]]) as usize;
+                if rest.len() < 2 + ol + 2 { let _ = ctx.try_send(account::account_fail_pass("malformed").encode()); continue; }
+                let old = String::from_utf8_lossy(&rest[2..2+ol]).to_string();
+                let rest = &rest[2+ol..];
+                let nl = u16::from_be_bytes([rest[0], rest[1]]) as usize;
+                if rest.len() < 2 + nl { let _ = ctx.try_send(account::account_fail_pass("malformed").encode()); continue; }
+                let newp = String::from_utf8_lossy(&rest[2..2+nl]).to_string();
+                let r = hub.accounts.change_pass(&user, &old, &newp);
+                let _ = ctx.try_send(match r { Ok(()) => account::account_ok_pass().encode(), Err(e) => account::account_fail_pass(e).encode() });
+            }
             t::ACCOUNT_PUT_BACKUP => {
                 // body: u16 user_len | user | blob
                 let body = &f.body;
