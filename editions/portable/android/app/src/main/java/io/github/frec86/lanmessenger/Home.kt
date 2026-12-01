@@ -433,25 +433,9 @@ fun Settings(st: AppState, dlg: (String) -> Unit, openPage: (String) -> Unit = {
     val user = Native.accountUser()
     var accountOpen by remember { mutableStateOf(false) }
     var passDlg by remember { mutableStateOf(false) }
-    val rows = listOf(
-        Triple(R.drawable.ms_edit, "个人资料") { openPage("profile") },
-        Triple(R.drawable.ms_edit, "昵称") { dlg("name") },
-        Triple(R.drawable.ms_lock, "生成 PIN（让对方输入）") { dlg("pin") },
-        Triple(R.drawable.ms_add_contact, "按 IP 添加") { dlg("add") },
-        Triple(R.drawable.ms_groups, "建群") { dlg("group") },
-        Triple(R.drawable.ms_add_contact, "扫码") { dlg("scan") },
-        Triple(R.drawable.ms_via_server, "中转服务器（可选）") { dlg("relay") },
-        Triple(R.drawable.ms_via_server, "服务器二维码") {
-            val u = Native.relayUri().ifEmpty { if (lsmUiTest()) lsmTestRelayUri() else "" }
-            if (u.startsWith("lsm://")) qrShow = "服务器二维码" to u else Repo.toast.value = "请先填写中转服务器"
-        },
-        Triple(R.drawable.ms_lock, "配对新设备") { showPair() },
-        Triple(R.drawable.ms_lock, "恢复密钥") { onRecovery() },
-        Triple(R.drawable.ms_delete, "存储") { storageAsk = true },
-        Triple(R.drawable.ms_diagnostics, "诊断信息") { openPage("diag") },
-        Triple(R.drawable.ms_info, "更新") { dlg("update") },
-        Triple(R.drawable.ms_info, "关于") { dlg("about") },
-    )
+    val relaySub = if (st.relay.enabled) {
+        relayStateZh(st.relay.state) + (if (st.relay.host.isNotEmpty()) " · ${st.relay.host}" else "")
+    } else "未启用，同网段仍走直连"
     if (accountOpen && mode == "account") {
         BackHandler { accountOpen = false }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
@@ -511,10 +495,27 @@ fun Settings(st: AppState, dlg: (String) -> Unit, openPage: (String) -> Unit = {
                 }
             }
         }
-        item { SectionLabel("功能") }
+        item { SectionLabel("资料") }
         item {
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                rows.forEach { (icon, title, go) -> SettingRow(icon, title, a11y = title, onClick = go) }
+                SettingRow(R.drawable.ms_edit, "个人资料", "头像、签名和本机显示") { openPage("profile") }
+                SettingRow(R.drawable.ms_edit, "昵称", st.me.name.ifBlank { "怎么称呼你" }) { dlg("name") }
+                SettingRow(R.drawable.ms_lock, "生成 PIN（让对方输入）", "6 位数字，限时让对方输入") { dlg("pin") }
+                SettingRow(R.drawable.ms_lock, "恢复密钥", "换机时用来解开备份") { onRecovery() }
+                SettingRow(R.drawable.ms_lock, "配对新设备", "给另一台设备扫的二维码") { showPair() }
+            }
+        }
+        item { SectionLabel("网络") }
+        item {
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingRow(R.drawable.ms_add_contact, "按 IP 添加", "同一网段里手动加上对方") { dlg("add") }
+                SettingRow(R.drawable.ms_add_contact, "扫码", "扫对方的二维码或链接") { dlg("scan") }
+                SettingRow(R.drawable.ms_groups, "建群", "成员默认互相信任") { dlg("group") }
+                SettingRow(R.drawable.ms_via_server, "中转服务器（可选）", relaySub) { dlg("relay") }
+                SettingRow(R.drawable.ms_via_server, "服务器二维码", "让别人扫这台中转") {
+                    val u = Native.relayUri().ifEmpty { if (lsmUiTest()) lsmTestRelayUri() else "" }
+                    if (u.startsWith("lsm://")) qrShow = "服务器二维码" to u else Repo.toast.value = "请先填写中转服务器"
+                }
             }
         }
         item { SectionLabel("本机") }
@@ -522,8 +523,11 @@ fun Settings(st: AppState, dlg: (String) -> Unit, openPage: (String) -> Unit = {
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 InfoCard(R.drawable.ms_network, "端口", "TCP ${st.me.port}")
                 InfoCard(R.drawable.ms_open_folder, "接收目录", st.me.downloads)
-                InfoCard(R.drawable.ms_delete, "存储", storageSub)
-                InfoCard(R.drawable.ms_via_server, "中转", if (st.relay.enabled) relayStateZh(st.relay.state) + (if (st.relay.host.isNotEmpty()) " · ${st.relay.host}" else "") else "未启用 · 局域网直连优先")
+                SettingRow(R.drawable.ms_delete, "存储", storageSub) { storageAsk = true }
+                InfoCard(R.drawable.ms_via_server, "中转", relaySub)
+                SettingRow(R.drawable.ms_diagnostics, "诊断信息", "版本、指纹和连接") { openPage("diag") }
+                SettingRow(R.drawable.ms_info, "更新", "对照已发布的正式版") { dlg("update") }
+                SettingRow(R.drawable.ms_info, "关于", "协议 v5，各端互通") { dlg("about") }
             }
         }
     }
