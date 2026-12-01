@@ -425,7 +425,7 @@ for th in ("light", "dark"):
         tap_text("菜单", timeout=15)
         tap_text("扫描二维码", timeout=15)
         shot(f"android-{th}-17-scan")  # scan LSMF_qr_scan
-        tap_row("从图片识别")
+        tap_text("从图片识别")
         time.sleep(1)
         shot(f"android-{th}-18-scan-image")  # scan-image LSMF_qr_scan
         # the toolbar 返回 button dismisses the scan overlay; system Back also should, after BackHandler
