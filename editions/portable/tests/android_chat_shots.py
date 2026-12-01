@@ -337,10 +337,22 @@ for th in ("light", "dark"):
     nav_shot("文件站", "LSMF_nav_files")
     nav_shot("设置", "LSMF_nav_settings")
     def tap_row(label, timeout=15):
-        """Settings cards sit below the fold. Scroll in short steps so a tall card is not skipped."""
+        """Settings cards sit below the fold. Scroll in short steps so a tall card is not skipped.
+        A prefetched LazyColumn row can report bounds under the floating nav; tapping that hits 设置."""
+        m = re.search(r"(\d+)x(\d+)", sh("wm size") or "")
+        h = int(m.group(2)) if m else 1784
+        ceil_y = h - 240
         end = time.time() + timeout
         while time.time() < end:
-            r = find(lambda n: n.get("text") == label or n.get("content-desc") == label)
+            def clear(n, label=label, ceil_y=ceil_y):
+                if n.get("text") != label and n.get("content-desc") != label:
+                    return False
+                b = list(map(int, re.findall(r"\d+", n.get("bounds") or "")))
+                if len(b) != 4:
+                    return False
+                cy = (b[1] + b[3]) // 2
+                return 96 <= cy <= ceil_y
+            r = find(clear)
             if r:
                 tap(*r); time.sleep(1.2); return
             sh("input swipe 540 1200 540 720 280")

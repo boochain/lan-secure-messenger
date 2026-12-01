@@ -111,6 +111,25 @@ def nav_ignore(png):
     w, h = Image.open(png).size
     band = max(200, int(h * 0.12))
     return [0, h - band, w, band]
+def online_dot_boxes(png):
+    """Online dot on the avatar. Tesseract merges it into the monogram (王 was read as 会) and the
+    ink-core step then picks the green (#0F7B0F on avatar #1F6FB2, WCAG 1.03). Same mask as
+    android_chat_shots.online_dot_boxes. Presence is also written as 在线 / 经服务器."""
+    from PIL import Image
+    import numpy as np, cv2
+    a = np.asarray(Image.open(png).convert("RGB")).astype(int)
+    m = np.zeros(a.shape[:2], np.uint8)
+    for c in ((15, 123, 15), (220, 252, 160)):  # light online #0F7B0F, dark online #DCFCA0
+        m |= (np.abs(a - c).max(-1) <= 18).astype(np.uint8)
+    n, _, st, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
+    out = []
+    for i in range(1, n):
+        area = int(st[i, cv2.CC_STAT_AREA])
+        if not (40 <= area <= 2500):
+            continue
+        x, y, w, h = (int(st[i, k]) for k in range(4))
+        out.append([max(0, x - 4), max(0, y - 4), w + 8, h + 8])
+    return out
 ign_path = f"{args.out}/audit_ignore.json"
 ign = json.load(open(ign_path)) if os.path.exists(ign_path) else {}
 ign.setdefault("_reasons", {})
@@ -122,10 +141,15 @@ for fn in sorted(os.listdir(args.out)):
     if not isinstance(entry, dict):
         entry = {"ignore": entry}
     boxes = list(entry.get("ignore", []))
+    dots = online_dot_boxes(png)
+    boxes.extend(dots)
     boxes.append(nav_ignore(png))
     entry["ignore"] = boxes
     ign[fn] = entry
-    ign["_reasons"][fn] = "Android floating tab capsule and the system gesture inset under it; the system bar can tint that strip"
+    reason = "Android floating tab capsule and the system gesture inset under it; the system bar can tint that strip"
+    if dots:
+        reason += "; online presence dot on the avatar (green on the monogram, not UI text)"
+    ign["_reasons"][fn] = reason
 json.dump(ign, open(ign_path, "w"), ensure_ascii=False, indent=1)
 json.dump({"fails": FAILS}, open(f"{args.out}/relay-ui-checks.json", "w"), ensure_ascii=False)
 print("RELAY UI:", "OK" if not FAILS else "FAILED " + ", ".join(FAILS)); sys.exit(1 if FAILS else 0)
